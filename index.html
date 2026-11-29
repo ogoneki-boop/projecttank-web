@@ -459,21 +459,42 @@ function gmFlushQueue(){
   }
 }
 function gmConnect(onOpen){
-  if (GM.ws && (GM.ws.readyState === 0 || GM.ws.readyState === 1)){ if (onOpen && GM.connected) onOpen(); return; }
+  // сокет уже открыт — вызываем callback сразу
+  if (GM.ws && GM.ws.readyState === 1){
+    GM.connected = true;
+    if (onOpen) onOpen();
+    return;
+  }
+  // сокет подключается — не создаём новый, сохраняем callback на событие open
+  if (GM.ws && GM.ws.readyState === 0){
+    if (onOpen){
+      if (!Array.isArray(GM._pendingConnectCb)) GM._pendingConnectCb = [];
+      GM._pendingConnectCb.push(onOpen);
+    }
+    return;
+  }
+  // создаём новое соединение
+  GM._pendingConnectCb = onOpen ? [onOpen] : [];
   try {
     GM.ws = new WebSocket(SERVER_URL);
-  } catch(e){ el.roomStatus.textContent = 'Ошибка адреса сервера'; return; }
+  } catch(e){ el.roomStatus.textContent = 'Ошибка адреса сервера'; GM._pendingConnectCb = []; return; }
   GM.ws.onopen = () => {
     GM.connected = true; GM.retry = 0;
     el.roomStatus.textContent = 'Онлайн-сервер подключён';
+    // выполняем все накопленные callback'и ровно один раз
+    const cbs = GM._pendingConnectCb || [];
+    GM._pendingConnectCb = [];
+    for (const cb of cbs){ if (typeof cb === 'function'){ try { cb(); } catch(e){} } }
+    // отправляем накопленные сообщения ровно один раз
     gmFlushQueue();
     if (GM.reconnectCode){ gmSend({ type:'reconnect', code:GM.reconnectCode, name:GM.reconnectName }); GM.reconnectCode = null; }
-    if (onOpen) onOpen();
-    if (GM._pendingConnectCb){ GM._pendingConnectCb(); GM._pendingConnectCb = null; }
   };
   GM.ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch(e){ return; } gmHandle(m); };
   GM.ws.onclose = () => {
     GM.connected = false;
+    // очищаем ожидающие callback'и и очередь, чтобы старые команды не ушли при следующем подключении
+    GM._pendingConnectCb = [];
+    GM.sendQueue = [];
     if (GM.online){ el.roomStatus.textContent = 'Соединение с сервером потеряно — переподключение…'; }
     if (GM.online && GM.playerId){
       GM.reconnectCode = currentRoomCode; GM.reconnectName = playerNick || 'User';
@@ -481,7 +502,11 @@ function gmConnect(onOpen){
       GM.retryT = setTimeout(() => gmConnect(null), Math.min(5000, 800 * (++GM.retry)));
     }
   };
-  GM.ws.onerror = () => { el.roomStatus.textContent = 'Не удалось подключиться к серверу'; };
+  GM.ws.onerror = () => {
+    el.roomStatus.textContent = 'Не удалось подключиться к серверу';
+    GM._pendingConnectCb = [];
+    GM.sendQueue = [];
+  };
 }
 function gmHandle(m){
   switch (m.type){
