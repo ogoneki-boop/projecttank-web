@@ -99,30 +99,7 @@
       linear-gradient(180deg, #14233a 0%, #0e1826 55%, #0a101a 100%);
     overflow:hidden;
   }
-  /* ==== ВЕРХНЯЯ НАВИГАЦИЯ АНГАРА ==== */
-  .top-nav-container {
-    display: flex;
-    justify-content: center; /* Центрирует кнопку "В БОЙ" */
-    align-items: center;
-    width: 100%;
-    padding: 15px 20px;
-    position: relative;
-    box-sizing: border-box;
-  }
-
-  .nav-center {
-    display: flex;
-    align-items: center;
-    gap: 15px; /* Отступы между Режимом, В БОЙ и Валютами */
-    transform: translateX(95px); /* сдвиг группы вправо: центр кнопки «В БОЙ» = центр экрана */
-  }
-
-  .nav-right {
-    position: absolute;
-    right: 20px; /* Жестко прибивает профиль вправо */
-    display: flex;
-    gap: 10px;
-  }
+  .gar-top .btn { margin:0; }   /* не мешает: .gar-top в HTML уже не используется */
   .garage-full .btn.big {
     font-size:19px; padding:14px 64px; letter-spacing:1.5px; color:#0a1626;
     background:linear-gradient(180deg,#66b3f5,#3277c4); box-shadow:0 3px 0 #24538d;
@@ -155,6 +132,8 @@
     .garage-full .btn.big { padding:10px 28px; }
     .w-item { padding:5px 7px; }
   }
+  /* Старые классы шапки больше не используются в HTML — сброс, чтобы ничего не мешало */
+  .gar-top, .gar-row { display:block; position:static; }
   .profile-row span { color:#9aa4b1; font-size:14px; }
   .profile-row input { background:rgba(9,17,30,.85); border:1px solid rgba(120,175,255,.35); color:#eaf2fc; padding:7px 12px; border-radius:8px; font-size:14px; font-family:inherit; width:180px; outline:none; }
   .profile-row input:focus { border-color:#57a8ec; }
@@ -287,10 +266,14 @@
   <div id="hint" style="display:none">Щёлкните по полю, чтобы управлять танком</div>
 
   <div class="overlay garage-full" id="startScreen">
-      <div class="top-nav-container">
-        <!-- Центральный блок: Режим + В БОЙ + Валюты -->
-        <div class="nav-center">
+      <div style="position: relative; width: 100%; height: 80px; display: flex; align-items: center;">
+        <!-- ЛЕВАЯ ЧАСТЬ -->
+        <div style="position: absolute; left: 20px; display: flex; align-items: center;">
           <button class="btn small" id="modeBtn">Режим: 10×10</button>
+        </div>
+
+        <!-- ЦЕНТРАЛЬНАЯ ЧАСТЬ (ЖЕСТКО ПО ЦЕНТРУ) -->
+        <div style="position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 15px;">
           <button class="btn big" id="startBtn">В БОЙ</button>
           <div class="wallet">
             <div class="w-item exp">⭐ <b id="wExp">0</b></div>
@@ -299,8 +282,8 @@
           </div>
         </div>
 
-        <!-- Правый блок: Профиль + Комнаты -->
-        <div class="nav-right">
+        <!-- ПРАВАЯ ЧАСТЬ -->
+        <div style="position: absolute; right: 20px; display: flex; align-items: center; gap: 10px;">
           <button class="btn small" id="profileBtn">Профиль</button>
           <button class="btn small" id="roomsBtn" style="display:none">Комнаты</button>
         </div>
@@ -312,7 +295,6 @@
           <input id="roomInput" maxlength="6" placeholder="Код комнаты" style="width:80px;text-transform:uppercase;">
           <button class="btn small" id="createRoom">Создать</button>
           <button class="btn small" id="joinRoom">Присоединиться</button>
-          <button class="btn small btn-danger" id="disbandRoom" style="display:none">Распустить</button>
           <span id="roomStatus" style="color:#8fa3bd;font-size:12px;margin-left:8px;"></span>
         </div>
       </div>
@@ -440,360 +422,81 @@ let playerNick = '';
 let profile = {};
 let currentRoomCode = null, isRoomHost = false, connectionId = null;
 let roomMode = null, roomStarted = false, pendingRoomSeed = null;
-
-/* ================= СЕРВЕР (интернет-мультиплеер) ================= */
-// CHANGE THIS to your deployed server address (e.g. wss://your-app.onrender.com)
-const SERVER_URL = 'ws://localhost:8080';
-const GM = { ws: null, connected: false, room: null, playerId: null, online: false,
-             latency: 0, lastPing: 0, retry: 0, reconnectCode: null, reconnectName: null };
-function gmSend(obj){
-  if (GM.ws && GM.ws.readyState === 1){ try { GM.ws.send(JSON.stringify(obj)); return true; } catch(e){} }
-  return false;
-}
-function gmConnect(onOpen){
-  if (GM.ws && (GM.ws.readyState === 0 || GM.ws.readyState === 1)){ if (onOpen && GM.connected) onOpen(); return; }
-  try {
-    GM.ws = new WebSocket(SERVER_URL);
-  } catch(e){ el.roomStatus.textContent = 'Ошибка адреса сервера'; return; }
-  GM.ws.onopen = () => {
-    GM.connected = true; GM.retry = 0;
-    el.roomStatus.textContent = 'Онлайн-сервер подключён';
-    if (GM.reconnectCode){ gmSend({ type:'reconnect', code:GM.reconnectCode, name:GM.reconnectName }); GM.reconnectCode = null; }
-    if (onOpen) onOpen();
-  };
-  GM.ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch(e){ return; } gmHandle(m); };
-  GM.ws.onclose = () => {
-    GM.connected = false;
-    if (GM.online){ el.roomStatus.textContent = 'Соединение с сервером потеряно — переподключение…'; }
-    if (GM.online && GM.playerId){
-      GM.reconnectCode = currentRoomCode; GM.reconnectName = playerNick || 'User';
-      clearTimeout(GM.retryT);
-      GM.retryT = setTimeout(() => gmConnect(null), Math.min(5000, 800 * (++GM.retry)));
-    }
-  };
-  GM.ws.onerror = () => { el.roomStatus.textContent = 'Не удалось подключиться к серверу'; };
-}
-function gmHandle(m){
-  switch (m.type){
-    case 'room_created':
-    case 'room_joined': {
-      GM.online = true; GM.playerId = m.playerId; GM.room = m.info;
-      currentRoomCode = m.code; connectionId = m.playerId;
-      isRoomHost = (m.info && m.info.hostId) ? (m.info.hostId === m.playerId) : (m.type === 'room_created');
-      roomMode = m.mode; selectedMode = m.mode; syncModeUI();
-      el.roomInput.value = m.code;
-      el.disbandRoom.style.display = 'inline-block';
-      el.roomStatus.textContent = (isRoomHost ? 'Комната создана: ' : 'Вы вошли: ') + m.code +
-        ' · игроков: ' + ((m.info && m.info.players.length) || 1);
-      break;
-    }
-    case 'player_joined': GM.room = m.info; el.roomStatus.textContent = 'Подключился: ' + m.name + ' · игроков: ' + m.info.players.length; break;
-    case 'player_left':
-    case 'player_disconnected': GM.room = m.info || GM.room; break;
-    case 'mode_changed': if (m.mode && m.mode !== selectedMode){ selectedMode = m.mode; roomMode = m.mode; syncModeUI(); } break;
-    case 'error': el.roomStatus.textContent = 'Ошибка: ' + m.message; if (m.message.includes('Комната не найдена')) GM.online = false; break;
-    case 'left_room': GM.online = false; GM.room = null; break;
-    case 'match_start': gmMatchStart(m); break;
-    case 'state': if (GM.online) gmApplyState(m); break;
-    case 'countdown': if (GM.online) game.countdown = m.value; break;
-    case 'shot': if (GM.online) gmSpawnShot(m); break;
-    case 'bullet_exploded': if (GM.online) gmBulletExploded(m); break;
-    case 'tank_killed': if (GM.online) gmTankKilled(m); break;
-    case 'tank_respawned': if (GM.online) gmTankRespawned(m); break;
-    case 'match_end': if (GM.online) gmMatchEnd(m); break;
-    case 'pong': GM.latency = Date.now() - m.time; break;
-  }
-}
-
-/* ===== применение состояния сервера ===== */
-function gmMatchStart(m){
-  GM.online = true;
-  currentRoomCode = m.code || currentRoomCode;
-  roomMode = m.mode; selectedMode = m.mode;
-  pendingRoomSeed = m.seed;
-  GM.srvState = null; GM.netBullets = []; GM.netRemote = {};
-  // синхронный запуск матча с серверным составом: игрок и союзники-люди из m.tanks
-  GM.pendingSrvTanks = m.tanks;
-  startMatch(true, m.seed);
-}
-function gmApplyState(m){
-  if (!m.tanks) return;
-  GM.srvState = m;
-  game.timeLeft = m.timeLeft;
-  for (const st of m.tanks){
-    // === свой танк: предсказание + мягкая коррекция от сервера ===
-    if (st.id === GM.playerId){
-      const p = game.player;
-      if (!p) continue;
-      if (!p._srvInit){ p.x = st.x; p.y = st.y; p._srvInit = true; }
-      else {
-        const d = dist(p.x, p.y, st.x, st.y);
-        if (d > 200){ p.x = lerp(p.x, st.x, 0.5); p.y = lerp(p.y, st.y, 0.5); }
-        else if (d > 40){ p.x = lerp(p.x, st.x, 0.12); p.y = lerp(p.y, st.y, 0.12); }
-      }
-      p.hp = st.hp;                                   // HP — только от сервера
-      p.respawnT = st.respawnT || 0;
-      p.kills = st.kills; p.dmgDealt = st.dmg;
-      if (st.alive === false && p.alive) netKill(p, null);
-      if (st.alive === true && !p.alive && st.hp > 0){
-        p.alive = true; p.hp = st.hp;
-        if (game.state === 'spectate'){ game.state = 'play'; }
-      }
-      continue;
-    }
-    const t = tanks.find(x => x.netId === st.id);
-    if (!t) continue;
-    const justSpawned = t._netStarted !== true;
-    t.netTarget = { x:st.x, y:st.y, a:st.a, ta:st.ta, hp:st.hp, alive:st.alive, kills:st.kills, dmg:st.dmg, respawnT:st.respawnT, shot:null, dmgFlash:0 };
-    if (justSpawned){ t.x = st.x; t.y = st.y; t.a = st.a; t.ta = st.ta; t._netStarted = true; }
-    if (!t.isPlayer){   // HP/смерть/статы — с сервера
-      t.hp = st.hp;
-      if (st.alive === false && t.alive) t.alive = false;
-      if (st.alive === true && !t.alive && st.hp > 0) t.alive = true;
-      t.kills = st.kills; t.dmgDealt = st.dmg;
-    }
-  }
-  if (m.capture && game.captureMode && game.point){
-    game.point.owner = m.capture.point.owner;
-    game.point.progress = m.capture.point.progress;
-    game.caps = m.capture.caps;
-  }
-}
-function gmSpawnShot(m){
-  const t = tanks.find(x => x.netId === m.tankId) || (m.tankId === GM.playerId ? game.player : null);
-  if (!t) return;
-  bullets.push({ x:m.x, y:m.y, vx:Math.cos(m.angle)*t.bspd, vy:Math.sin(m.angle)*t.bspd, team:t.team, owner:t, life:1.6, dmg:m.dmg, srvId:m.bulletId });
-  spawnMuzzle(m.x, m.y, m.angle);
-  if (t.isPlayer) t.reload = t.reloadTime;   // визуальная перезарядка (огонь считает сервер)
-  if (dist(m.x, m.y, cam.x, cam.y) < 1100) SFX.shot();
-}
-function gmBulletExploded(m){
-  const mine = m.tankId && tanks.find(x => x.netId === m.targetId && x.isPlayer);
-  spawnHitSparks(m.x, m.y);
-  bulletExplode(m.x, m.y, 0);
-  decals.push({ x:m.x, y:m.y, r: m.hit ? rand(5,8) : rand(4,7) });
-  const t = m.targetId ? tanks.find(x => x.netId === m.targetId) : null;
-  if (t) addFloater(t.x, t.y-36, '-' + (m.dmg||0), '#ffcc55');
-  if (t && t.isPlayer){ shake(6); }
-  if (dist(m.x, m.y, cam.x, cam.y) < 1000) SFX.hit();
-}
-function gmTankKilled(m){
-  const t = tanks.find(x => x.netId === m.targetId);
-  if (t && t.alive && !t.isPlayer) netKill(t, null);
-}
-function gmTankRespawned(m){
-  const t = tanks.find(x => x.netId === m.tank.id);
-  if (t){
-    t.x = m.tank.x; t.y = m.tank.y; t.a = m.tank.a; t.ta = m.tank.ta;
-    t.hp = m.tank.hp; t.alive = true; t.respawnT = 0;
-    t._netStarted = true;
-  }
-}
-function gmMatchEnd(m){
-  if (game.state === 'end') return;
-  // финиш по вердикту сервера; статы пересчитывать не нужно — они уже синхронны
-  game.stats.kills = (game.player && game.player.kills) || 0;
-  game.stats.lastKiller = game.stats.lastKiller || '';
-  endMatch(m.kind || 'draw', m.reason || 'Бой завершён');
-}
-// отправка ввода своего танка на сервер (20 раз/с)
-function gmSendInput(){
-  if (!GM.online || !game.player) return;
-  const p = game.player;
-  const thr = (keys.KeyW || keys.ArrowUp) ? 1 : ((keys.KeyS || keys.ArrowDown) ? -1 : 0);
-  const turn = ((keys.KeyA || keys.ArrowLeft) ? -1 : 0) + ((keys.KeyD || keys.ArrowRight) ? 1 : 0);
-  const worldAim = Math.atan2(
-    (mouse.y - VH/2)/cam.zoom + cam.y - p.y,
-    (mouse.x - VW/2)/cam.zoom + cam.x - p.x
-  );
-  gmSend({ type:'input', input:{ thr, turn, aim: +worldAim.toFixed(3), fire: !!mouse.down } });
-}
-
-// локальное предсказание своего танка до ответа сервера
-function gmPredictOwn(dt){
-  const p = game.player;
-  if (!p || !p.alive) return;
-  if (!p.inputPred) p.inputPred = { speed:0 };
-  const inp = p.inputPred;
-  const thr = (keys.KeyW || keys.ArrowUp) ? 1 : ((keys.KeyS || keys.ArrowDown) ? -1 : 0);
-  const turn = ((keys.KeyA || keys.ArrowLeft) ? -1 : 0) + ((keys.KeyD || keys.ArrowRight) ? 1 : 0);
-  if (turn) p.a = angNorm(p.a + turn * p.hullTurn * dt);
-  const dmgFrac = p.hp / p.maxHp;
-  const powerMul = 0.55 + 0.45*dmgFrac;
-  const maxF = p.maxFwd*powerMul, maxB = p.maxRev*powerMul;
-  if (thr > 0) p.speed = Math.min(p.speed + p.accel*dt*powerMul, maxF);
-  else if (thr < 0) p.speed = Math.max(p.speed - p.accel*dt*powerMul, maxB);
-  else {
-    const fr = 260*dt*(p.speed > 0 ? 1 : -1);
-    p.speed = Math.abs(p.speed) <= Math.abs(fr) ? 0 : p.speed - fr;
-  }
-  const nx = p.x + Math.cos(p.a)*p.speed*dt, ny = p.y + Math.sin(p.a)*p.speed*dt;
-  if (!collideWorld(nx, ny, p.r)){ p.x = nx; p.y = ny; p.vx = Math.cos(p.a)*p.speed; p.vy = Math.sin(p.a)*p.speed; }
-  else p.speed *= 0.6;
-}
-
-// снаряды в онлайне — только визуальный полёт (урон приходит от сервера)
-function gmMoveBullets(dt){
-  for (let i=bullets.length-1;i>=0;i--){
-    const b = bullets[i];
-    b.x += b.vx*dt; b.y += b.vy*dt;
-    if (collideWorld(b.x, b.y, 3)){ bullets.splice(i,1); continue; }
-    b.life -= dt;
-    if (b.life <= 0) bullets.splice(i,1);
-  }
-}
 function generateRoomCode(){
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let c = ''; for (let i=0;i<6;i++) c += chars[Math.floor(Math.random()*chars.length)];
   return c;
 }
 function createRoom(mode){
-  selectedMode = mode; roomMode = mode;
+  selectedMode = mode; roomMode = mode; currentRoomCode = generateRoomCode();
   isRoomHost = true; roomStarted = false;
   connectionId = 'p_'+Math.random().toString(36).slice(2,9);
-  // онлайн: комната живёт на сервере
-  gmConnect(() => {
-    gmSend({ type:'create_room', mode, name:(playerNick||'User'), tankId:selectedTankId });
-  });
-  return null;   // код придёт асинхронно в room_created
+  const seed = Math.floor(Math.random()*1e9);
+  try { localStorage.setItem('room_'+currentRoomCode, JSON.stringify({ host:connectionId, mode, seed, players:[{id:connectionId, name:(playerNick||'User'), tank:selectedTankId}], created:Date.now() })); } catch(e){}
+  return currentRoomCode;
 }
 function joinRoom(code){
-  const c = String(code||'').trim().toUpperCase();
-  if (!c) return false;
-  // онлайн-подключение
-  gmConnect(() => {
-    gmSend({ type:'join_room', code: c, name:(playerNick||'User'), tankId:selectedTankId });
-  });
-  return true;
+  try {
+    const data = JSON.parse(localStorage.getItem('room_'+code) || 'null');
+    if (!data) return false;
+    currentRoomCode = code; isRoomHost = false; roomMode = data.mode; roomStarted = false;
+    selectedMode = data.mode || '10v10'; syncModeUI();
+    connectionId = 'p_'+Math.random().toString(36).slice(2,9);
+    const players = data.players || [];
+    players.push({ id:connectionId, name:(playerNick||'User'), tank:selectedTankId });
+    localStorage.setItem('room_'+code, JSON.stringify({...data, players, updated:Date.now()}));
+    // если хост уже стартовал, новый клиент подключается к этому же бою
+    const start = JSON.parse(localStorage.getItem('room_'+code+'_start') || 'null');
+    if (start){ roomStarted = true; roomMode = start.mode; selectedMode = start.mode; pendingRoomSeed = start.seed; }
+    return true;
+  } catch(e){ return false; }
 }
 // сетевая синхронизация: каждый игрок шлёт состояние своего танка в комнату
 function netSendState(){
   if (!currentRoomCode || !game.player) return;
   const p = game.player;
-  const st = { x:Math.round(p.x), y:Math.round(p.y), a:+p.a.toFixed(3), ta:+p.ta.toFixed(3), hp:Math.round(p.hp), alive:p.alive, respawnT:+(p.respawnT||0).toFixed(2), shots:game.stats.shots, kills:p.kills, dmg:Math.round(p.dmgDealt), shot:null, dmgFlash:(p._lastDmgT!==undefined && Date.now()-p._lastDmgT<120) ? 1 : 0, seq:(p._netSeq=(p._netSeq||0)+1), t:Date.now() };
+  const st = { x:Math.round(p.x), y:Math.round(p.y), a:+p.a.toFixed(3), ta:+p.ta.toFixed(3), hp:Math.round(p.hp), alive:p.alive, shots:game.stats.shots, kills:p.kills, dmg:Math.round(p.dmgDealt), shot:null, t:Date.now() };
   if (p._netShot){ st.shot = p._netShot; p._netShot = null; }
-  // журнал событий (попадания/смерти) — копится, пока собеседник не получит; держим последние 60
-  if (p._netHits && p._netHits.length > 60) p._netHits = p._netHits.slice(-60);
-  st.hits = (p._netHits && p._netHits.length) ? p._netHits.map(h=>({id:h.id, target:h.target, amount:h.amount, dead:h.dead})) : null;
+  if (p._netHit){ st.hit = p._netHit; p._netHit = null; }
   try { localStorage.setItem('pt_state_'+connectionId, JSON.stringify(st)); } catch(e){}
 }
 let netAcc = 0;
-// убитый танк должен исчезать у всех одинаково
-function netKill(t, from){
-  if (!t || !t.alive) return;
-  t.alive = false; t.hp = 0; t.respawnT = RESPAWN_DELAY;
-  spawnExplosion(t.x, t.y);
-  wrecks.push({ x:t.x, y:t.y, a:t.a, team:t.team });
-  if (wrecks.length > 30) wrecks.shift();
-  SFX.explode();
-  // начисления как в локальном damage(): фраг, урон, последний убийца
-  if (from && from !== t){ from.kills++; }
-  game.stats.lastKiller = (from && from !== t) ? from.name : '';
-  addFloater(t.x, t.y-30, t.isPlayer ? 'ВЫ ПОДБИТЫ' : 'уничтожен', t.color.label);
-  if (t.isPlayer){
-    game.state = 'spectate';
-    game.focus = false;
-    setFocus(false);
-    el.hint.textContent = 'РЕЖИМ НАБЛЮДАТЕЛЯ — щёлкните, чтобы следить за союзником';
-    el.hint.style.display = 'block';
-  }
-  game.updateScoreboard();
-  checkEnd();
-}
 function netUpdate(dt){
   if (!currentRoomCode) return;
   netAcc += dt;
   if (netAcc >= 0.05){
     netAcc = 0;
     netSendState();
-    const room = roomData();
+    const room = JSON.parse(localStorage.getItem('room_'+currentRoomCode) || '{}');
     for (const pl of (room.players||[])){
       if (pl.id === connectionId) continue;
       const raw = localStorage.getItem('pt_state_'+pl.id);
+      if (!raw) continue;
+      const st = JSON.parse(raw);
       const t = tanks.find(x => x.netId === pl.id);
-      if (!t) continue;
-      let st = null;
-      if (raw){ try { st = JSON.parse(raw); } catch(e){ st = null; } }
-      if (!st){
-        // состояния нет: либо владелец ещё не начал этот бой, либо отключился
-        if (!t._stMissingSince) t._stMissingSince = Date.now();
-        if (Date.now() - t._stMissingSince > 4000 && t.alive) netKill(t, null);
-        continue;
-      }
-      const stale = Math.abs(Date.now() - (st.t || 0)) > 3000;
-      const justongw = t._netStarted !== true;
-      t._stMissingSince = 0;
-      // первый пакет нового боя: сразу ставим танк на присланную позицию (без «полёта» через карту)
-      if (!t.netTarget || justongw){
+      if (t){
         t.netTarget = st;
-        if (!stale && st.alive !== false && !collideWorld(st.x, st.y, t.r)){
-          t.x = st.x; t.y = st.y; t.a = st.a; t.ta = st.ta; t.vx = t.vy = 0;
+        // выстрелы и попадания по чужим (нечеловеческим) танкам применяем сразу
+        t.hp = st.hp;
+        t.alive = st.alive;
+        if (st.alive === false && t.alive){
+          t.alive = false;
+          wrecks.push({x:t.x,y:t.y,a:t.a,team:t.team});
         }
-        t._netStarted = true;
-      } else {
-        t.netTarget = st;
-      }
-      // ==== АВТОРИТЕТНОЕ СОСТОЯНИЕ ОТ ВЛАДЕЛЬЦА ТАНКА ====
-      // HP — всегда ровно как у владельца (без накопления ошибки)
-      if (typeof st.hp === 'number') t.hp = st.hp;
-      // смерть, замеченная владельцем, применяется ровно один раз
-      if (st.alive === false){
-        if (t.alive) netKill(t, null);
-      } else if (st.alive === true){
-        // возрождение владельца (или мы «похоронили» его раньше времени — откатываем)
-        if (!t.alive && (st.hp|0) > 0){ t.alive = true; t.hp = st.hp; }
-      }
-      // журнал событий: смерть цели применяем один раз; урон применяем к ботам
-      // (HP людей — авторитетно от их вкладки, дублировать нельзя)
-      if (st.hits && st.hits.length){
-        for (const h of st.hits){
-          const key = pl.id + ':' + h.id;
-          if (netSeenHits.has(key)) continue;
-          netSeenHits.add(key);
-          const target = tanks.find(x => x.netId === h.target)
-                      || tanks.find(x => !x.netId && x.name === h.target);
-          if (target && target.alive){
-            if (h.dead){
-              // свою вкладку не хороним по чужому журналу — HP/смерть игрока авторитетны у него
-              if (target.netId === connectionId) continue;
-              // финальный урон боту-стрелку (клону) — чтобы статы ботов сходились;
-              // для людей статы приходят из их st.kills/st.dmg
-              if (h.amount > 0 && !target.netId){
-                const shooter = tanks.find(x => !x.netId && !x.isPlayer && !x.remoteHuman && x.name === h.shooter);
-                if (shooter) shooter.dmgDealt += h.amount;
-              }
-              netKill(target, target.netId ? t : null);
-            } else if (!target.netId && h.amount > 0){
-              // урон боту: HP бота не синхронизируется напрямую, применяем из журнала
-              target.hp = Math.max(0, target.hp - h.amount);
-              spawnHitSparks(target.x, target.y);
-              addFloater(target.x, target.y-36, '-' + h.amount, '#ffcc55');
-            }
-          }
-        }
-        if (netSeenHits.size > 400) netSeenHits.clear();
-      }
-      t.kills = st.kills||0;
-      t.dmgDealt = st.dmg||0;
-      if (stale && st.alive === true && t.alive){
-        // устаревшее состояние — не двигаем танк по старым координатам
-        t.netTarget = null;
+        t.kills = st.kills||0;
+        t.dmgDealt = st.dmg||0;
       }
     }
   }
 }
-// уже обработанные сетевые события (попадания/смерти)
-const netSeenHits = new Set();
-// чтение комнаты, устойчивое к повреждённым данным
-function roomData(){
-  if (!currentRoomCode) return {};
-  try { return JSON.parse(localStorage.getItem('room_'+currentRoomCode) || '{}') || {}; } catch(e){ return {}; }
-}
 // сетевая синхронизация: каждый игрок шлёт состояние своего танка в комнату
-// сигнал старта: хост просит сервер начать матч
 function signalStart(mode){
-  if (!currentRoomCode || !GM.online){ startMatch(); return; }
-  gmSend({ type:'start_match' });   // сервер пришлёт match_start всем
+  if (!currentRoomCode || !isRoomHost) return;
+  roomMode = mode; roomStarted = true;
+  const room = JSON.parse(localStorage.getItem('room_'+currentRoomCode) || '{}');
+  const seed = room.seed || Math.floor(Math.random()*1e9);
+  try { localStorage.setItem('room_'+currentRoomCode+'_start', JSON.stringify({ mode, seed, t:Date.now() })); } catch(e){}
+  startMatch(true, seed);
 }
 if (typeof window !== 'undefined' && window.addEventListener){
   window.addEventListener('storage', e => {
@@ -1108,8 +811,7 @@ class Tank {
     this.equipment = equipment[(S && S.id) || selectedTankId] || {slot1:null,slot2:null};
     const bonusFor = stat => ['slot1','slot2'].reduce((sum,k)=>{
       const item=this.equipment[k], def=item&&EQUIP_TYPES[item.type];
-      const lvl = (item && def && Number.isFinite(item.lvl)) ? Math.min(Math.max(1, item.lvl|0), def.steps.length) : 0;
-      return sum+(def&&def.stat===stat&&lvl>0?def.steps[lvl-1]:0);
+      return sum+(def&&def.stat===stat?def.steps[item.lvl-1]:0);
     },0);
     this.reloadTime *= Math.max(0.4, 1-bonusFor('reload'));
     this.maxFwd *= 1+bonusFor('speed');
@@ -1135,10 +837,8 @@ class Tank {
     this.spectateTarget = null;
     this.netId = null;        // id игрока в комнате
     this.remoteHuman = false; // танк удалённого игрока (управляется его вкладкой)
-    this._netHits = [];       // сетевой журнал попаданий/смертей этого танка-стрелка
     this.camo = isPlayer ? (CAMOS.find(c=>c.id===selectedCamoId) || CAMOS[0]) : null;
   }
-  get isBot(){ return !this.isPlayer && !this.remoteHuman; }
   get color(){
     const base = TEAM_COLORS[this.team];
     if (this.camo){
@@ -1151,27 +851,25 @@ class Tank {
   }
   update(dt){
     if (!this.alive) return;
-    // танк удалённого игрока: только интерполяция к его последнему состоянию.
-    // HP/смерть/события приходят через netUpdate() (авторитет — вкладка владельца).
+    // танк удалённого игрока: только интерполяция к его последнему состоянию
     if (this.remoteHuman){
       if (this.netTarget){
         this.x = lerp(this.x, this.netTarget.x, Math.min(1, dt*12));
         this.y = lerp(this.y, this.netTarget.y, Math.min(1, dt*12));
         this.a = angNorm(this.a + angNorm(this.netTarget.a - this.a)*Math.min(1, dt*12));
         this.ta = angNorm(this.ta + angNorm(this.netTarget.ta - this.ta)*Math.min(1, dt*12));
-        if (this.netTarget.shot && this.netTarget.shot.id !== this._lastShotId){
+                if (this.netTarget.shot && this.netTarget.shot.id !== this._lastShotId){
           this._lastShotId = this.netTarget.shot.id;
-          // снаряд спавним от согласованных сетевых координат владельца —
-          // интерполированные позиции на разных вкладках дают разные траектории
-          const sx = this.netTarget.x + Math.cos(this.netTarget.ta)*(this.r+20);
-          const sy = this.netTarget.y + Math.sin(this.netTarget.ta)*(this.r+20);
-          bullets.push({x:sx,y:sy,vx:Math.cos(this.netTarget.ta)*this.bspd,vy:Math.sin(this.netTarget.ta)*this.bspd,team:this.team,owner:this,life:1.6,dmg:this.netTarget.shot.dmg,netId:this.netId});
-          spawnMuzzle(this.netTarget.x, this.netTarget.y, this.netTarget.ta);
+          const mx=this.x+Math.cos(this.ta)*(this.r+20), my=this.y+Math.sin(this.ta)*(this.r+20);
+          bullets.push({x:mx,y:my,vx:Math.cos(this.ta)*this.bspd,vy:Math.sin(this.ta)*this.bspd,team:this.team,owner:this,life:1.6,dmg:this.netTarget.shot.dmg,netId:this.netId});
+          spawnMuzzle(mx,my,this.ta);
         }
-        // визуальный отклик на урон (сам HP уже синхронизирован netUpdate'ом)
-        if (this.netTarget.dmgFlash && this.netTarget.dmgFlash !== this._lastDmgFlash){
-          this._lastDmgFlash = this.netTarget.dmgFlash;
-          spawnHitSparks(this.x,this.y);
+        if (this.netTarget.hit && this.netTarget.hit.id !== this._lastHitId){
+          this._lastHitId = this.netTarget.hit.id;
+          const amount = Math.max(0,Math.round(this.netTarget.hit.amount));
+          this.hp = Math.max(0,this.hp-amount);
+          spawnHitSparks(this.x,this.y); addFloater(this.x,this.y-36,'-'+amount,'#ffcc55');
+          if (this.hp<=0){this.alive=false;this.hp=0;wrecks.push({x:this.x,y:this.y,a:this.a,team:this.team});spawnExplosion(this.x,this.y);}
         }
         this.kills = this.netTarget.kills || this.kills;
         this.vx = (this.netTarget.x-this.x)/Math.max(dt,0.001);
@@ -1186,9 +884,6 @@ class Tank {
       this.vx = this.vy = 0; this.speed = 0;
       this.reload = Math.max(0, this.reload - dt);
       if (this.ai === null) this.ai = makeAI(this);
-      // редкая стрельба по ближайшему врагу (перезарядка ограничивает темп)
-      const en = nearestEnemy(this);
-      if (en && this.reload <= 0 && !lineBlocked(this.x, this.y, en.x, en.y)) this.tryShoot();
       return;
     }
     // барабан: тик перезарядки/интервала
@@ -1216,7 +911,6 @@ class Tank {
         else { this.vx *= -0.2; this.vy *= -0.2; }
       }
     }
-    // взаимное выталкивание танков: симметрично, без зависимости от порядка массива
     for (const o of tanks){
       if (o===this || !o.alive) continue;
       const d = dist(this.x,this.y,o.x,o.y), min = this.r + o.r;
@@ -1224,14 +918,6 @@ class Tank {
         const push = (min-d)/2, nx=(this.x-o.x)/d, ny=(this.y-o.y)/d;
         this.x += nx*push; this.y += ny*push;
         o.x -= nx*push; o.y -= ny*push;
-        // выталкивание не должно вдавить ни один танк в препятствие
-        if (collideWorld(this.x, this.y, this.r)){
-          this.x -= nx*push; this.y -= ny*push;
-          o.x -= nx*push; o.y -= ny*push;
-        } else if (collideWorld(o.x, o.y, o.r)){
-          this.x -= nx*push; this.y -= ny*push;
-          o.x -= nx*push; o.y -= ny*push;
-        }
       }
     }
     this.vx *= Math.max(0, 1 - TANK.friction*dt);
@@ -1295,15 +981,9 @@ class Tank {
     if (this.drum){
       if (this.drum.reloading) return;
       if (this.drumCd > 0) return;
-      // спавн снаряда: если точка внутри препятствия — сдвигаем наружу, иначе выстрел «сгорает»
-      let mx = this.x + Math.cos(ang)*(this.r+20);
-      let my = this.y + Math.sin(ang)*(this.r+20);
-      for (let sd=1; sd<=6 && pointInObstacle(mx,my); sd++){
-        mx = this.x + Math.cos(ang)*(this.r+20+sd*10);
-        my = this.y + Math.sin(ang)*(this.r+20+sd*10);
-      }
+      const mx = this.x + Math.cos(ang)*(this.r+20);
+      const my = this.y + Math.sin(ang)*(this.r+20);
       bullets.push({ x:mx, y:my, vx:Math.cos(ang)*this.bspd, vy:Math.sin(ang)*this.bspd, team:this.team, owner:this, life:1.6, dmg: Math.round(this.dmgBase*(0.85+Math.random()*0.3)) });
-      if (this.isPlayer && currentRoomCode) this._netShot = { id: Date.now()+'_'+Math.random().toString(36).slice(2,6), dmg: bullets[bullets.length-1].dmg };
       this.speed *= 0.9;
       spawnMuzzle(mx, my, ang);
       const d = dist(this.x,this.y, cam.x, cam.y);
@@ -1321,13 +1001,8 @@ class Tank {
     // --- обычное орудие ---
     if (this.reload > 0) return;
     this.reload = this.reloadTime;
-    // спавн снаряда: если точка внутри препятствия — сдвигаем наружу, иначе выстрел «сгорает»
-    let mx = this.x + Math.cos(ang)*(this.r+20);
-    let my = this.y + Math.sin(ang)*(this.r+20);
-    for (let sd=1; sd<=6 && pointInObstacle(mx,my); sd++){
-      mx = this.x + Math.cos(ang)*(this.r+20+sd*10);
-      my = this.y + Math.sin(ang)*(this.r+20+sd*10);
-    }
+    const mx = this.x + Math.cos(ang)*(this.r+20);
+    const my = this.y + Math.sin(ang)*(this.r+20);
     bullets.push({ x:mx, y:my, vx:Math.cos(ang)*this.bspd, vy:Math.sin(ang)*this.bspd, team:this.team, owner:this, life:1.6, dmg: Math.round(this.dmgBase*(0.85+Math.random()*0.3)) });
     if (this.isPlayer && currentRoomCode) this._netShot = { id: Date.now()+'_'+Math.random().toString(36).slice(2,6), dmg: bullets[bullets.length-1].dmg };
     this.speed *= 0.92;
@@ -1340,38 +1015,6 @@ class Tank {
     if (!this.alive) return;
     this.hp -= amount;
     if (from && from !== this){ from.dmgDealt += amount; }
-    // сетевой журнал: стрелявшая вкладка уведомляет остальных о результате.
-    // КЛЮЧЕВОЕ: если цель — НЕ человек (бот), смерть фиксируется на вкладке стрелявшего
-    // и рассылается всем через st.hits — тогда цель умирает даже вне поля зрения второго игрока.
-    if (from && from.isPlayer && currentRoomCode && !from._netHits) from._netHits = [];
-    if (from && from.isPlayer && currentRoomCode){
-      from._lastDmgT = Date.now();
-      from._netHits.push({
-        id: Date.now().toString(36)+Math.random().toString(36).slice(2,6),
-        target: this.netId || this.name,     // стабильный ключ: netId для людей, имя для ботов
-        amount: Math.round(amount),
-        dead: this.hp <= 0 && !this.remoteHuman,   // смерти людей подтверждает их вкладка
-        shooter: from.name || ''
-      });
-    }
-    // РЕЛЕЙ: урон по ботам от кого угодно (кроме самого игрока — он уже в журнале выше)
-    // транслируем в журнал игрока: у ботов нет своего транспорта, а вкладка-получатель
-    // применит эти события к своим ботам (журнал едёт в st.hits игрока)
-    if (currentRoomCode && !this.isPlayer && !this.netId && !this.remoteHuman && game.player && from && from !== game.player){
-      if (!game.player._netHits) game.player._netHits = [];
-      game.player._netHits.push({
-        id: 'r'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),
-        target: this.name,
-        amount: Math.round(amount),
-        dead: this.hp <= 0,
-        shooter: from.name || ''
-      });
-    }
-    // учёт попаданий снарядами игрока для точной статистики (hits / shots)
-    if (from && from.isPlayer && this._bulletHit){
-      game.stats.hits = (game.stats.hits||0) + 1;
-      this._bulletHit = false;
-    }
     spawnHitSparks(this.x, this.y);
     // плавающая цифра урона
     addFloater(this.x, this.y-36, '-' + Math.round(amount), '#ffcc55');
@@ -1467,7 +1110,7 @@ function aiThink(t, dt, mul){
     want = 0.75;
   } else if (ai.mode === 'retreat'){
     goalA = Math.atan2(t.y-enemy.y, t.x-enemy.x) + ai.strafe*0.5;
-    want = -0.7; // отступаем задним ходом, корпусом к врагу — без разворота «в лоб»
+    want = 1;
   } else if (ai.mode === 'attack'){
     // бой от позиции: держим дистанцию, стрейфим, иногда прячемся за укрытием
     if (ai.strafeT <= 0){ ai.strafeT = rand(1.2, 2.6); ai.strafe = -ai.strafe; }
@@ -1523,13 +1166,11 @@ function aiThink(t, dt, mul){
   const diff = angNorm(goalA - t.a);
   const turnRate = TANK.hullTurn * (0.6 + 0.4*ai.skill);
   if (Math.abs(diff) > 0.06) t.a = angNorm(t.a + clamp(diff, -turnRate*dt, turnRate*dt));
-  // реверс, если цель сзади и близко (не при отступлении — там уже едем задним ходом)
-  if (ai.mode !== 'retreat' && Math.abs(diff) > 2.2 && dEnemy < 300) want = -0.7;
+  // реверс, если цель сзади и близко
+  if (Math.abs(diff) > 2.2 && dEnemy < 300) want = -0.7;
   const maxF = t.maxFwd * mul * want;
-  const maxB = t.maxRev * mul;   // отрицательный предел заднего хода
-  t.speed = clamp(t.speed + t.accel*dt*mul*Math.sign(want), Math.min(maxB, 0), Math.max(maxF, 0));
-  if (want >= 0 && t.speed > maxF) t.speed = maxF;
-  if (want < 0 && t.speed < maxB) t.speed = maxB;
+  t.speed = clamp(t.speed + t.accel*dt*mul*Math.sign(want), -t.maxRev*mul, Math.max(maxF, t.maxRev*mul+1));
+  if (Math.abs(t.speed) > Math.abs(maxF)) t.speed = maxF;
   t.vx = Math.cos(t.a)*t.speed; t.vy = Math.sin(t.a)*t.speed;
 
   // башня: с упреждением
@@ -1622,10 +1263,7 @@ function respawnTank(t){
   t.hp = t.maxHp; t.alive = true; t.reload = 0;
   t.repairCd = 0;
   if (t.drum){ t.drum.left = t.drum.cap; t.drum.reloading = false; t.drumCd = 0; }
-  if (t.ai && typeof t.ai.skill === 'number') t._skillKeep = t.ai.skill;
   t.ai = makeAI(t);
-  // сохраняем исходный навык бота — сложность не «прыгает» после смерти
-  if (t._skillKeep !== undefined) t.ai.skill = t._skillKeep;
   spawnRespawnRing(s.x, s.y);
 }
 
@@ -1730,8 +1368,6 @@ function updateBullets(dt){
         if (!t.alive || t.team === b.team) continue;
         if (dist(b.x,b.y,t.x,t.y) < t.r + 3){
           bulletExplode(b.x, b.y, Math.atan2(b.vy,b.vx));
-          // помечаем реальное попадание снаряда — для статистики точности
-          if (b.owner && b.owner.isPlayer) t._bulletHit = true;
           t.damage(b.dmg, b.owner);
           decals.push({ x:b.x, y:b.y, r:rand(5,8) });
           dead = true; break;
@@ -1750,7 +1386,7 @@ const game = {
   time: 0,
   timeLeft: MATCH_TIME,
   focus: false,
-  stats: { kills:0, shots:0, hits:0, lastKiller:'' },
+  stats: { kills:0, shots:0, lastKiller:'' },
   updateScoreboard(){
     let g=0, r=0, hpG=0, hpR=0;
     for (const t of tanks){
@@ -1770,53 +1406,27 @@ const game = {
   }
 };
 const el = {};
-for (const id of ['topbar','teamBars','capBar','capGreen','capRed','timer','help','bars','hint','hpFill','hpTxt','rlFill','rlTxt','drumFill','drumTxt','dmgTxt','repFill','repTxt','cGreen','cRed','pipsGreen','pipsRed','startScreen','pauseScreen','endScreen','endTitle','endStats','startBtn','resumeBtn','toGarageBtn','rewardsBox','wExp','wSilver','wGold','statPanel','statListG','statListR','tpFillG','tpFillR','tpHpG','tpHpR','modeBtn','modeScreen','modeClose','nickInput','saveNick','createRoom','joinRoom','disbandRoom','roomInput','roomStatus','quitBtn','profileBtn','profileScreen','profileClose','psBattles','psWins','psWinrate','psKills','psKD','psAvgDmg','roomsBtn','roomPanel','tabTank','tabCamo','pageTank','pageCamo','tabEquip','pageEquip','equipTankName','eqSlot1','eqSlot2','eqItems1','eqItems2'])
+for (const id of ['topbar','teamBars','capBar','capGreen','capRed','timer','help','bars','hint','hpFill','hpTxt','rlFill','rlTxt','drumFill','drumTxt','dmgTxt','repFill','repTxt','cGreen','cRed','pipsGreen','pipsRed','startScreen','pauseScreen','endScreen','endTitle','endStats','startBtn','resumeBtn','toGarageBtn','rewardsBox','wExp','wSilver','wGold','statPanel','statListG','statListR','tpFillG','tpFillR','tpHpG','tpHpR','modeBtn','modeScreen','modeClose','nickInput','saveNick','createRoom','joinRoom','roomInput','roomStatus','quitBtn','profileBtn','profileScreen','profileClose','psBattles','psWins','psWinrate','psKills','psKD','psAvgDmg','roomsBtn','roomPanel','tabTank','tabCamo','pageTank','pageCamo','tabEquip','pageEquip','equipTankName','eqSlot1','eqSlot2','eqItems1','eqItems2'])
   el[id] = document.getElementById(id);
 
 let shakeT = 0, shakeAmp = 0;
 function shake(a){ shakeAmp = Math.max(shakeAmp, a); shakeT = 0.25; }
 
 function buildTeams(){
-  for (const t of tanks) t._netHits = [];   // журналы сети — заново (до очистки массива)
   tanks.length = 0; bullets.length = 0; parts.length = 0; floaters.length = 0; wrecks.length = 0;
-  netSeenHits.clear();                                   // журнал сети — заново
-  decals.length = 0;
-  // === серверный матч: состав строго от сервера ===
-  if (GM.online && GM.pendingSrvTanks){
-    let myTank = null;
-    for (const st of GM.pendingSrvTanks){
-      const spec = GARAGE_TANKS.find(g=>g.id===st.specId) || GARAGE_TANKS[0];
-      if (st.id === GM.playerId){
-        const p = new Tank(st.team, st.x, st.y, true, st.name, spec);
-        p.isPlayer = true; p.nickLocked = true;
-        tanks.push(p); myTank = p;
-      } else {
-        const t = new Tank(st.team, st.x, st.y, false, st.name, spec);
-        t.netId = st.id;
-        t.remoteHuman = !!st.isHuman;   // люди интерполируются, боты — тоже с сервера
-        t.ai = null;
-        tanks.push(t);
-      }
-    }
-    GM.pendingSrvTanks = null;
-    game.player = myTank;
-    game.spectate = null;
-    return;
-  }
   const names = [...BOT_NAMES].sort(()=>rand(-1,1));
   const pSpec = GARAGE_TANKS.find(x => x.id === selectedTankId) || GARAGE_TANKS[0];
   const p = new Tank(0, W.w*0.10, W.h/2, true, (playerNick||'User'), pSpec);
   p.isPlayer = true;
   p.name = playerNick || 'User';
   p.nickLocked = true;
-  p._netHits = [];
   const ps = findSpawn(0, 0, []);
   p.x = ps.x; p.y = ps.y;
   tanks.push(p);
   const spawnedList = [p];
   // союзники-люди из комнаты (кроме себя): управляются их вкладками
   if (currentRoomCode){
-    const room = roomData();
+    const room = JSON.parse(localStorage.getItem('room_'+currentRoomCode) || '{}');
     const others = (room.players || []).filter(pl => pl.id !== connectionId);
     for (const pl of others){
       const spec = GARAGE_TANKS.find(g=>g.id===pl.tank) || GARAGE_TANKS[0];
@@ -1825,7 +1435,6 @@ function buildTeams(){
       ally.netId = pl.id;
       ally.remoteHuman = true;
       ally.ai = null;
-      ally._netHits = [];
       tanks.push(ally);
       spawnedList.push(ally);
     }
@@ -1849,8 +1458,7 @@ function buildTeams(){
   }
   for (let i=0;i<TEAM_SIZE;i++){
     const s = findSpawn(1, 130, spawnedList);
-    // имена без пересечений с зелёной командой: сдвиг на TEAM_SIZE (важно для сетевого журнала по имени)
-    const t = new Tank(1, s.x, s.y, false, names[(TEAM_SIZE + i) % names.length], pick(GARAGE_TANKS));
+    const t = new Tank(1, s.x, s.y, false, names[(i+3)%names.length], pick(GARAGE_TANKS));
     tanks.push(t); spawnedList.push(t);
   }
   // страховка: никто не должен начинать бой внутри препятствия
@@ -1866,7 +1474,6 @@ function buildTeams(){
 function startMatch(fromRoom, seed){
   // параметры режима
   gameMode = fromRoom && roomMode ? roomMode : selectedMode;
-  game.lastResult = null;   // новый бой: снимаем результат предыдущего
   if (seed !== undefined){
     // детерминированная генерация карты/состава по общему seed комнаты
     let s = seed >>> 0;
@@ -1886,18 +1493,6 @@ function startMatch(fromRoom, seed){
   genWorld();
   buildTeams();
   Math.random = origRandom;
-  // суммарный HP команд на старте — для определения победителя по тай-брейку
-  let hpG_start = 0, hpR_start = 0;
-  for (const t of tanks){ if (t.team===0) hpG_start += t.maxHp; else hpR_start += t.maxHp; }
-  game.hpG_start = hpG_start; game.hpR_start = hpR_start;
-  // очистка старых сетевых состояний прошлого боя — иначе танк партнёра
-  // телепортируется к позиции из предыдущего матча
-  if (currentRoomCode){
-    try {
-      const room = JSON.parse(localStorage.getItem('room_'+currentRoomCode) || '{}');
-      for (const pl of (room.players||[])) localStorage.removeItem('pt_state_'+pl.id);
-    } catch(e){}
-  }
   game.state = 'countdown';
   game.countdown = 3;
   // режим с захватом точки — шанс 30% (детерминированно по сиду комнаты)
@@ -1912,7 +1507,7 @@ function startMatch(fromRoom, seed){
   setRoomsVisible(false);
   game.time = 0; game.timeLeft = MATCH_TIME;
   game.focus = true;
-  game.stats = { kills:0, shots:0, hits:0, lastKiller:'' };
+  game.stats = { kills:0, shots:0, lastKiller:'' };
   el.startScreen.classList.add('hidden');
   el.pauseScreen.classList.add('hidden');
   el.endScreen.classList.add('hidden');
@@ -1951,15 +1546,11 @@ function updateCapture(dt){
     if (!t.alive) continue;
     if (dist(t.x,t.y,pt.x,pt.y) < pt.radius){ if (t.team===0) g++; else r++; }
   }
-  // захват идёт только когда внутри контура одна команда; при споре (обе или никто)
-  // прогресс не растёт и не сбрасывается — прежнее поведение сохранено
   if (g > 0 && r === 0){
-    if (pt.owner !== 0){ pt.owner = 0; pt.progress = 0; }   // новая команда не наследует чужой прогресс
-    pt.progress = Math.min(1, pt.progress + dt*0.25);
+    pt.owner = 0; pt.progress = Math.min(1, pt.progress + dt*0.25);
     game.caps.green += dt * 15 * pt.progress;
   } else if (r > 0 && g === 0){
-    if (pt.owner !== 1){ pt.owner = 1; pt.progress = 0; }
-    pt.progress = Math.min(1, pt.progress + dt*0.25);
+    pt.owner = 1; pt.progress = Math.min(1, pt.progress + dt*0.25);
     game.caps.red += dt * 15 * pt.progress;
   } else if (g === 0 && r === 0){
     pt.progress = Math.max(0, pt.progress - dt*0.15);
@@ -1992,13 +1583,7 @@ function checkEnd(){
   if (game.state !== 'play' && game.state !== 'spectate') return;
   let g=0, r=0;
   for (const t of tanks){ if (t.alive){ if (t.team===0) g++; else r++; } }
-  if (g===0 || r===0){
-    // команда уничтожена; если живых нет вовсе — по сумме HP (ничья остаётся ничьей)
-    let hpG=0, hpR=0;
-    for (const t of tanks){ if (t.team===0) hpG += Math.max(0,t.hp); else hpR += Math.max(0,t.hp); }
-    if (g===0 && r===0) endMatch(hpG>hpR ? 'win' : (hpR>hpG ? 'lose' : 'draw'), 'Команды уничтожили друг друга');
-    else endMatch(g>0 ? 'win' : 'lose', 'Команда противника уничтожена');
-  }
+  if (g===0 || r===0) endMatch(g>0 ? 'win' : 'lose', 'Команда противника уничтожена');
 }
 /* ================= КОШЕЛЁК И НАГРАДЫ ================= */
 const wallet = { exp:0, silver:0, gold:0 };
@@ -2041,7 +1626,7 @@ function showRewards(){
   profile.battles = (profile.battles||0) + 1;
   if (game.lastResult === 'win') profile.wins = (profile.wins||0) + 1;
   profile.kills = (profile.kills||0) + r.kills;
-  profile.deaths = (profile.deaths||0) + ((game.player && game.player.alive) ? 0 : 1);
+  profile.deaths = (profile.deaths||0) + (game.player.alive ? 0 : 1);
   profile.dmg = (profile.dmg||0) + r.dmg;
   localStorage.setItem('pt_profile', JSON.stringify(profile));
   el.rewardsBox.innerHTML =
@@ -2058,13 +1643,12 @@ function showRewards(){
 function endMatch(kind, reason){
   if (game.state === 'end') return;
   game.state = 'end';
-  game.stateCode = kind;
   game.lastResult = kind;
   const title = el.endTitle;
   if (kind === 'win'){ title.textContent = 'ПОБЕДА!'; title.className = 'win'; }
   else if (kind === 'lose'){ title.textContent = 'ПОРАЖЕНИЕ'; title.className = 'lose'; }
   else { title.textContent = 'НИЧЬЯ'; title.className = 'draw'; }
-  const acc = game.stats.shots ? Math.round((game.stats.hits||0) / game.stats.shots * 100) : 0;
+  const acc = game.stats.shots ? Math.round(game.stats.kills / game.stats.shots * 100) : 0;
   el.endStats.innerHTML =
     (reason ? `<div style="color:#9aa4b1;margin-bottom:6px">${reason}</div>` : '') +
     `<span class="big">${game.stats.kills}</span> уничтожено · <span class="big">${Math.round(game.player ? game.player.dmgDealt : 0)}</span> урона<br>` +
@@ -2714,33 +2298,18 @@ function frame(now){
     if (game.player) game.player.repairCd = Math.max(0, game.player.repairCd - dt);
     if (game.timeLeft <= 0){
       game.timeLeft = 0;
-      if (GM.online){ /* вердикт пришлёт сервер (match_end) */ }
-      else {
-        let g=0, r=0;
-        for (const t of tanks){ if (t.alive){ if (t.team===0) g++; else r++; } }
-        if (game.captureMode && game.caps){
-          endMatch(game.caps.green > game.caps.red ? 'win' : (game.caps.red > game.caps.green ? 'lose' : 'draw'), 'Время вышло');
-        } else {
-          // тай-брейк по выжившему HP (доля от стартового HP команды)
-          let hpG=0, hpR=0;
-          for (const t of tanks){ if (t.team===0) hpG += Math.max(0,t.hp); else hpR += Math.max(0,t.hp); }
-          const gs = game.hpG_start || 1, rs = game.hpR_start || 1;
-          endMatch(hpG/gs > hpR/rs ? 'win' : (hpR/rs > hpG/gs ? 'lose' : 'draw'), 'Время вышло — у противника больше выжившего HP');
-        }
+      let g=0, r=0;
+      for (const t of tanks){ if (t.alive){ if (t.team===0) g++; else r++; } }
+      if (game.captureMode && game.caps){
+        endMatch(game.caps.green > game.caps.red ? 'win' : (game.caps.red > game.caps.green ? 'lose' : 'draw'), 'Время вышло');
+      } else {
+        endMatch(g>r ? 'win' : (r>g ? 'lose' : 'draw'), 'Время вышло — побеждает команда с большим числом танков');
       }
     }
-    // сетевая синхронизация (комнаты / сервер)
-  if (GM.online){
-    netAcc += dt;
-    if (netAcc >= 0.05){ netAcc = 0; gmSendInput(); }
-    gmPredictOwn(dt);
-    for (const t of tanks){ if (t.netId) t.update(dt); }   // чужие танки — интерполяция с сервера
-    gmMoveBullets(dt);                                     // снаряды — только визуал (урон считает сервер)
-  } else {
-    netUpdate(dt);
-    for (const t of tanks) t.update(dt);
+    // сетевая синхронизация (комнаты)
+  netUpdate(dt);
+  for (const t of tanks) t.update(dt);
     updateBullets(dt);
-  }
     updateEffects(dt);
     updateCamera(dt);
     updateHUD();
@@ -2751,32 +2320,17 @@ function frame(now){
     updateCapture(dt);
     if (game.timeLeft <= 0){
       game.timeLeft = 0;
-      if (GM.online){ /* вердикт пришлёт сервер (match_end) */ }
-      else {
-        let g=0, r=0;
-        for (const t of tanks){ if (t.alive){ if (t.team===0) g++; else r++; } }
-        if (game.captureMode && game.caps){
-          endMatch(game.caps.green > game.caps.red ? 'win' : (game.caps.red > game.caps.green ? 'lose' : 'draw'), 'Время вышло');
-        } else {
-          // тай-брейк по выжившему HP (доля от стартового HP команды)
-          let hpG=0, hpR=0;
-          for (const t of tanks){ if (t.team===0) hpG += Math.max(0,t.hp); else hpR += Math.max(0,t.hp); }
-          const gs = game.hpG_start || 1, rs = game.hpR_start || 1;
-          endMatch(hpG/gs > hpR/rs ? 'win' : (hpR/rs > hpG/gs ? 'lose' : 'draw'), 'Время вышло — у противника больше выжившего HP');
-        }
+      let g=0, r=0;
+      for (const t of tanks){ if (t.alive){ if (t.team===0) g++; else r++; } }
+      if (game.captureMode && game.caps){
+        endMatch(game.caps.green > game.caps.red ? 'win' : (game.caps.red > game.caps.green ? 'lose' : 'draw'), 'Время вышло');
+      } else {
+        endMatch(g>r ? 'win' : (r>g ? 'lose' : 'draw'), 'Время вышло — побеждает команда с большим числом танков');
       }
     }
-    if (GM.online){
-      netAcc += dt;
-      if (netAcc >= 0.05){ netAcc = 0; gmSendInput(); }
-      gmPredictOwn(dt);
-      for (const t of tanks){ if (t.netId) t.update(dt); }
-      gmMoveBullets(dt);
-    } else {
-      netUpdate(dt);
-      for (const t of tanks) t.update(dt);
-      updateBullets(dt);
-    }
+    netUpdate(dt);
+    for (const t of tanks) t.update(dt);
+    updateBullets(dt);
     updateEffects(dt);
     updateCamera(dt);
     updateHUD();
@@ -2820,17 +2374,7 @@ genWorld();
 genPatches();
 cam.x = W.w/2; cam.y = W.h/2;
 
-el.startBtn.addEventListener('click', () => {
-  SFX.init(); SFX.resume(); SFX.click();
-  // после боя кнопка «В БОЙ» работает как «сыграть ещё раз» (в сетевой комнате — реванш)
-  if (game.lastResult){
-    el.endScreen.classList.add('hidden');
-    el.startScreen.classList.remove('hidden');
-    el.startBtn.textContent = 'В БОЙ';
-    game.lastResult = null;
-  }
-  if (currentRoomCode) signalStart(selectedMode); else startMatch();
-});
+el.startBtn.addEventListener('click', () => { SFX.init(); SFX.resume(); SFX.click(); if (currentRoomCode) signalStart(selectedMode); else startMatch(); });
 el.resumeBtn.addEventListener('click', () => { SFX.click(); togglePause(); });
 el.quitBtn.addEventListener('click', () => {
   SFX.click();
@@ -2879,9 +2423,12 @@ document.querySelectorAll('.mode-item').forEach(item => {
     SFX.click();
     selectedMode = item.dataset.mode;
     syncModeUI();
-    // в онлайн-комнате режим задаёт хост — выбор уходит на сервер
-    if (currentRoomCode && isRoomHost && GM.online){
-      gmSend({ type:'set_mode', mode: selectedMode });
+    // в комнате режим задаёт хост — распространяем выбор гостям
+    if (currentRoomCode && isRoomHost){
+      try {
+        const data = JSON.parse(localStorage.getItem('room_'+currentRoomCode) || '{}');
+        localStorage.setItem('room_'+currentRoomCode, JSON.stringify({...data, mode: selectedMode, updated: Date.now()}));
+      } catch(err){}
     }
     el.modeScreen.classList.add('hidden');
   });
@@ -2925,26 +2472,15 @@ if (garStrip){
   }, { passive:false });
 }
 el.createRoom.addEventListener('click', () => {
+  const code = createRoom(selectedMode);
+  el.roomInput.value = code;
+  el.roomStatus.textContent = 'Создана: ' + code;
   SFX.click();
-  createRoom(selectedMode);
-  el.roomStatus.textContent = 'Подключение к серверу…';
 });
 el.joinRoom.addEventListener('click', () => {
-  SFX.click();
   const code = el.roomInput.value.trim().toUpperCase();
-  if (!code){ el.roomStatus.textContent = 'Введите код комнаты'; return; }
-  joinRoom(code);
-  el.roomStatus.textContent = 'Поиск комнаты…';
-});
-// «Распустить» — выйти из онлайн-режима: удалить комнату и сбросить сетевое состояние
-el.disbandRoom.addEventListener('click', () => {
-  SFX.click();
-  gmSend({ type:'leave_room' });
-  GM.online = false; GM.playerId = null; GM.room = null;
-  currentRoomCode = null; isRoomHost = false; roomMode = null;
-  roomStarted = false; pendingRoomSeed = null;
-  el.roomStatus.textContent = 'Комната распущена';
-  el.disbandRoom.style.display = 'none';
+  if (code && joinRoom(code)){ el.roomStatus.textContent = 'Вошли: ' + code; SFX.click(); }
+  else el.roomStatus.textContent = 'Не найдена';
 });
 el.roomInput.addEventListener('keydown', e => { if (e.key==='Enter') el.joinRoom.click(); });
 loadWallet();
@@ -2999,11 +2535,7 @@ function equipBonus(tankId, stat){
   let b = 0;
   for (const slot of ['slot1','slot2']){
     const e = eq[slot];
-    if (!e || !EQUIP_TYPES[e.type]) continue;
-    const def = EQUIP_TYPES[e.type];
-    if (def.stat !== stat || !Number.isFinite(e.lvl)) continue;
-    const lvl = Math.min(Math.max(1, e.lvl|0), def.steps.length);
-    b += def.steps[lvl-1];
+    if (e && EQUIP_TYPES[e.type] && EQUIP_TYPES[e.type].stat === stat) b += EQUIP_TYPES[e.type].steps[e.lvl-1];
   }
   return b;
 }
