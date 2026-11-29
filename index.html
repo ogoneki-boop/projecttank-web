@@ -2807,7 +2807,7 @@ function frame(now){
   if (GM.online){
     netAcc += dt;
     if (netAcc >= 0.05){ netAcc = 0; gmSendInput(); }
-    gmPredictOwn(dt);
+    if (game.player){ game.player.update(dt); }            // свой танк — полный update (башня, стрельба, тик ХП)
     for (const t of tanks){ if (t.netId) t.update(dt); }   // чужие танки — интерполяция с сервера
     gmMoveBullets(dt);                                     // снаряды — только визуал (урон считает сервер)
   } else {
@@ -2843,7 +2843,7 @@ function frame(now){
     if (GM.online){
       netAcc += dt;
       if (netAcc >= 0.05){ netAcc = 0; gmSendInput(); }
-      gmPredictOwn(dt);
+      if (game.player){ game.player.update(dt); }          // свой танк — полный update (наблюдатель мёртв: no-op)
       for (const t of tanks){ if (t.netId) t.update(dt); }
       gmMoveBullets(dt);
     } else {
