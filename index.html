@@ -448,7 +448,11 @@ const GM = { ws: null, connected: false, room: null, playerId: null, online: fal
              latency: 0, lastPing: 0, retry: 0, reconnectCode: null, reconnectName: null,
              sendQueue: [] };
 function gmSend(obj){
-  if (GM.ws && GM.ws.readyState === 1){ try { GM.ws.send(JSON.stringify(obj)); return true; } catch(e){} }
+  if (GM.ws && GM.ws.readyState === 1){
+    try { GM.ws.send(JSON.stringify(obj)); console.log('[NET-DBG] send OK:', obj.type); return true; }
+    catch(e){ console.log('[NET-DBG] send EXCEPTION:', obj.type, e && e.message); }
+  }
+  console.log('[NET-DBG] send QUEUED (readyState=' + (GM.ws ? GM.ws.readyState : 'нет-сокета') + '):', obj.type);
   GM.sendQueue.push(obj);
   return false;
 }
@@ -474,6 +478,7 @@ function gmConnect(onOpen){
     return;
   }
   // создаём новое соединение
+  console.log('[NET-DBG] gmConnect: создаю новое WS-соединение:', SERVER_URL, '| callbacks:', (onOpen ? 1 : 0));
   GM._pendingConnectCb = onOpen ? [onOpen] : [];
   try {
     GM.ws = new WebSocket(SERVER_URL);
@@ -481,10 +486,11 @@ function gmConnect(onOpen){
   GM.ws.onopen = () => {
     GM.connected = true; GM.retry = 0;
     el.roomStatus.textContent = 'Онлайн-сервер подключён';
+    console.log('[NET-DBG] WS OPEN | pending callbacks:', (GM._pendingConnectCb || []).length, '| queue:', GM.sendQueue.length);
     // выполняем все накопленные callback'и ровно один раз
     const cbs = GM._pendingConnectCb || [];
     GM._pendingConnectCb = [];
-    for (const cb of cbs){ if (typeof cb === 'function'){ try { cb(); } catch(e){} } }
+    for (const cb of cbs){ if (typeof cb === 'function'){ try { cb(); } catch(e){ console.log('[NET-DBG] callback EXCEPTION:', e && e.message); } } }
     // отправляем накопленные сообщения ровно один раз
     gmFlushQueue();
     if (GM.reconnectCode){ gmSend({ type:'reconnect', code:GM.reconnectCode, name:GM.reconnectName }); GM.reconnectCode = null; }
@@ -492,6 +498,7 @@ function gmConnect(onOpen){
   GM.ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch(e){ return; } gmHandle(m); };
   GM.ws.onclose = () => {
     GM.connected = false;
+    console.log('[NET-DBG] WS CLOSE | сброшены pending callbacks, был online:', GM.online, '| room:', currentRoomCode);
     // очищаем ожидающие callback'и и очередь, чтобы старые команды не ушли при следующем подключении
     GM._pendingConnectCb = [];
     GM.sendQueue = [];
@@ -504,6 +511,7 @@ function gmConnect(onOpen){
   };
   GM.ws.onerror = () => {
     el.roomStatus.textContent = 'Не удалось подключиться к серверу';
+    console.log('[NET-DBG] WS ERROR | readyState:', GM.ws ? GM.ws.readyState : 'нет сокета');
     GM._pendingConnectCb = [];
     GM.sendQueue = [];
   };
@@ -512,6 +520,7 @@ function gmHandle(m){
   switch (m.type){
     case 'room_created':
     case 'room_joined': {
+      console.log('[NET-DBG] получен', m.type, 'код:', m.code, 'playerId:', m.playerId);
       GM.online = true; GM.playerId = m.playerId; GM.room = m.info;
       currentRoomCode = m.code; connectionId = m.playerId;
       isRoomHost = (m.info && m.info.hostId) ? (m.info.hostId === m.playerId) : (m.type === 'room_created');
@@ -526,7 +535,9 @@ function gmHandle(m){
     case 'player_left':
     case 'player_disconnected': GM.room = m.info || GM.room; break;
     case 'mode_changed': if (m.mode && m.mode !== selectedMode){ selectedMode = m.mode; roomMode = m.mode; syncModeUI(); } break;
-    case 'error': el.roomStatus.textContent = 'Ошибка: ' + m.message; if (m.message.includes('Комната не найдена')) GM.online = false; break;
+    case 'error':
+      console.log('[NET-DBG] сервер вернул ERROR:', m.message);
+      el.roomStatus.textContent = 'Ошибка: ' + m.message; if (m.message.includes('Комната не найдена')) GM.online = false; break;
     case 'left_room': GM.online = false; GM.room = null; break;
     case 'match_start': gmMatchStart(m); break;
     case 'state': if (GM.online) gmApplyState(m); break;
@@ -567,6 +578,7 @@ function gmMatchStart(m){
 }
 function gmApplyState(m){
   if (!m.tanks) return;
+  console.log('[NET-DBG-ST] gmApplyState tick:', m.tick, 'танков:', m.tanks.length, 'мой pId:', GM.playerId);
   GM.srvState = m;
   game.timeLeft = m.timeLeft;
   for (const st of m.tanks){
@@ -647,7 +659,10 @@ function gmMatchEnd(m){
 }
 // отправка ввода своего танка на сервер (20 раз/с)
 function gmSendInput(){
-  if (!GM.online || !game.player) return;
+  if (!GM.online || !game.player){
+    console.log('[NET-DBG-IN] ⚠ gmSendInput ВЫХОД РАННЕ: GM.online:', GM.online, '| game.player:', game.player ? 'есть' : 'NULL', '| game.state:', game.state);
+    return;
+  }
   const p = game.player;
   const thr = (keys.KeyW || keys.ArrowUp) ? 1 : ((keys.KeyS || keys.ArrowDown) ? -1 : 0);
   const turn = ((keys.KeyA || keys.ArrowLeft) ? -1 : 0) + ((keys.KeyD || keys.ArrowRight) ? 1 : 0);
@@ -655,7 +670,10 @@ function gmSendInput(){
     (mouse.y - VH/2)/cam.zoom + cam.y - p.y,
     (mouse.x - VW/2)/cam.zoom + cam.x - p.x
   );
-  gmSend({ type:'input', input:{ thr, turn, aim: +worldAim.toFixed(3), fire: !!mouse.down } });
+  const inp = { thr, turn, aim: +worldAim.toFixed(3), fire: !!mouse.down };
+  console.log('[NET-DBG-IN] gmSendInput pId:', GM.playerId, 'thr:', thr, 'turn:', turn, 'fire:', inp.fire, 'aim:', inp.aim);
+  const sent = gmSend({ type:'input', input: inp });
+  if (!sent) console.log('[NET-DBG-IN] ⚠ input НЕ отправлен (открыт ли WS? readyState:', GM.ws ? GM.ws.readyState : 'нет', ')');
 }
 
 // локальное предсказание своего танка до ответа сервера
@@ -666,6 +684,7 @@ function gmPredictOwn(dt){
   const inp = p.inputPred;
   const thr = (keys.KeyW || keys.ArrowUp) ? 1 : ((keys.KeyS || keys.ArrowDown) ? -1 : 0);
   const turn = ((keys.KeyA || keys.ArrowLeft) ? -1 : 0) + ((keys.KeyD || keys.ArrowRight) ? 1 : 0);
+  console.log('[NET-DBG-IN] gmPredictOwn pId:', GM.playerId, 'thr:', thr, 'turn:', turn, 'dt:', dt);
   if (turn) p.a = angNorm(p.a + turn * p.hullTurn * dt);
   const dmgFrac = p.hp / p.maxHp;
   const powerMul = 0.55 + 0.45*dmgFrac;
@@ -710,7 +729,9 @@ function joinRoom(code){
   const c = String(code||'').trim().toUpperCase();
   if (!c) return false;
   // онлайн-подключение
+  console.log('[NET-DBG] joinRoom(', c, ') — вызываю gmConnect, сокет:', GM.ws ? ('readyState=' + GM.ws.readyState) : 'нет');
   gmConnect(() => {
+    console.log('[NET-DBG] joinRoom callback выполнен — отправляю join_room');
     gmSend({ type:'join_room', code: c, name:(playerNick||'User'), tankId:selectedTankId });
   });
   return true;
