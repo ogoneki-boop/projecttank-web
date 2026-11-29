@@ -537,6 +537,20 @@ function gmHandle(m){
     case 'tank_respawned': if (GM.online) gmTankRespawned(m); break;
     case 'match_end': if (GM.online) gmMatchEnd(m); break;
     case 'pong': GM.latency = Date.now() - m.time; break;
+    case 'reconnect_ok': {
+      GM.online = true; GM.playerId = m.playerId; GM.room = m.info;
+      currentRoomCode = m.code; connectionId = m.playerId;
+      isRoomHost = (m.info && m.info.hostId) ? (m.info.hostId === m.playerId) : false;
+      roomMode = m.mode; selectedMode = m.mode; syncModeUI();
+      el.roomStatus.textContent = 'Подключение восстановлено: ' + m.code;
+      // если идёт матч — восстанавливаем игровое состояние
+      if (m.gameState && m.gameState.tanks && m.gameState.state !== 'menu'){
+        GM.pendingSrvTanks = m.gameState.tanks;
+        if (game.state === 'menu') startMatch(true, m.gameState.seed || 0);
+      }
+      break;
+    }
+    case 'player_reconnected': GM.room = m.info; break;
   }
 }
 
@@ -828,7 +842,9 @@ function roomData(){
 // сигнал старта: хост просит сервер начать матч
 function signalStart(mode){
   if (!currentRoomCode || !GM.online){ startMatch(); return; }
-  gmSend({ type:'start_match' });   // сервер пришлёт match_start всем
+  // в онлайн-комнате матч запускает только хост — сервер пришлёт match_start всем,
+  // гостю достаточно ждать: локальный startMatch() здесь НЕ вызываем, иначе рассинхрон
+  gmSend({ type:'start_match' });
 }
 if (typeof window !== 'undefined' && window.addEventListener){
   window.addEventListener('storage', e => {
@@ -1980,6 +1996,7 @@ function tryRepair(){
 }
 function updateCapture(dt){
   if (!game.captureMode || !game.point) return;
+  if (GM.online) return;   // захват авторитетно считает сервер; клиенту приходит m.capture
   const pt = game.point;
   let g = 0, r = 0;
   for (const t of tanks){
@@ -2024,6 +2041,7 @@ function drawCapturePoint(){
   cx.restore();
 }
 function checkEnd(){
+  if (GM.online) return;   // в онлайне вердикт конца боя — только от сервера (match_end)
   if (game.state !== 'play' && game.state !== 'spectate') return;
   let g=0, r=0;
   for (const t of tanks){ if (t.alive){ if (t.team===0) g++; else r++; } }
